@@ -33,6 +33,25 @@ available_services_csv() {
     printf '%s' "$list"
 }
 
+available_groups_csv() {
+    load_services_csv
+    local list="" seen="" i g
+    for ((i = 0; i < ${#SVC_GROUPS[@]}; i++)); do
+        g="${SVC_GROUPS[$i]}"
+        [[ -z "$g" ]] && continue
+        case ",$seen," in
+            *,"${SVC_GROUP_SLUGS[$i]}",*) continue ;;
+        esac
+        seen="${seen:+$seen,}${SVC_GROUP_SLUGS[$i]}"
+        list="${list:+$list, }$g"
+    done
+    if [[ -z "$list" ]]; then
+        printf '(none)'
+    else
+        printf '%s' "$list"
+    fi
+}
+
 get_service_full_path() {
     printf '%s/%s' "$WORKSPACE_ROOT" "$1"
 }
@@ -691,29 +710,60 @@ find_service_index() {
     return 1
 }
 
+find_group_indices() {
+    local target_slug
+    target_slug=$(slugify_name "$1")
+    local i found=0
+    for ((i = 0; i < ${#SVC_GROUP_SLUGS[@]}; i++)); do
+        if [[ -n "${SVC_GROUP_SLUGS[$i]}" && "${SVC_GROUP_SLUGS[$i]}" == "$target_slug" ]]; then
+            printf '%d\n' "$i"
+            found=1
+        fi
+    done
+    [[ $found -eq 1 ]]
+}
+
 start_service_by_name() {
     local target="$1"
     local mode="${2:-}"
     load_services_csv
     local idx
-    idx=$(find_service_index "$target")
-    if [[ -z "$idx" ]]; then
-        error "Service '$target' not found. Available: $(available_services_csv)"
-        return 1
+    idx=$(find_service_index "$target" || true)
+    if [[ -n "$idx" ]]; then
+        start_service_idx "$idx" "$mode"
+        return $?
     fi
-    start_service_idx "$idx" "$mode"
+    local group_indices
+    if group_indices=$(find_group_indices "$target"); then
+        local rc=0
+        for idx in $group_indices; do
+            start_service_idx "$idx" "$mode" || rc=1
+        done
+        return $rc
+    fi
+    error "Service or group '$target' not found. Services: $(available_services_csv) | Groups: $(available_groups_csv)"
+    return 1
 }
 
 stop_service_by_name() {
     local target="$1"
     load_services_csv
     local idx
-    idx=$(find_service_index "$target")
-    if [[ -z "$idx" ]]; then
-        error "Service '$target' not found. Available: $(available_services_csv)"
-        return 1
+    idx=$(find_service_index "$target" || true)
+    if [[ -n "$idx" ]]; then
+        stop_service_idx "$idx"
+        return $?
     fi
-    stop_service_idx "$idx"
+    local group_indices
+    if group_indices=$(find_group_indices "$target"); then
+        local rc=0
+        for idx in $group_indices; do
+            stop_service_idx "$idx" || rc=1
+        done
+        return $rc
+    fi
+    error "Service or group '$target' not found. Services: $(available_services_csv) | Groups: $(available_groups_csv)"
+    return 1
 }
 
 restart_service_by_name() {
@@ -721,14 +771,27 @@ restart_service_by_name() {
     local mode="${2:-}"
     load_services_csv
     local idx
-    idx=$(find_service_index "$target")
-    if [[ -z "$idx" ]]; then
-        error "Service '$target' not found. Available: $(available_services_csv)"
-        return 1
+    idx=$(find_service_index "$target" || true)
+    if [[ -n "$idx" ]]; then
+        stop_service_idx "$idx"
+        sleep 1
+        start_service_idx "$idx" "$mode"
+        return $?
     fi
-    stop_service_idx "$idx"
-    sleep 1
-    start_service_idx "$idx" "$mode"
+    local group_indices
+    if group_indices=$(find_group_indices "$target"); then
+        local rc=0
+        for idx in $group_indices; do
+            stop_service_idx "$idx" || rc=1
+        done
+        sleep 1
+        for idx in $group_indices; do
+            start_service_idx "$idx" "$mode" || rc=1
+        done
+        return $rc
+    fi
+    error "Service or group '$target' not found. Services: $(available_services_csv) | Groups: $(available_groups_csv)"
+    return 1
 }
 
 start_all_services() {

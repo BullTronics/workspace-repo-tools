@@ -61,12 +61,12 @@ When teammates clone your repository later and run `./workspace.sh` (or `workspa
    ```
 3. **Configure runnable services** in [`services.csv`](services.csv):
    ```csv
-   name,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints
-   backend,📡,api,spring-boot,8080,,,true,,
-   frontend,💻,web,flutter-web,3000,,,true,,
-   worker,🤖,worker,go,-,,,false,,
-   portal,🌐,portal,vite,5173,,,false,,
-   custom,⚙️,tools,,9000,npm run dev,npm run dev,false,tools,
+   name,group,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints
+   backend,core,📡,api,spring-boot,8080,,,true,,
+   frontend,web,💻,web,flutter-web,3000,,,true,,
+   worker,core,🤖,worker,go,-,,,false,,
+   portal,web,🌐,portal,vite,5173,,,false,,
+   custom,,⚙️,tools,,9000,npm run dev,npm run dev,false,tools,
    ```
 4. **Clone repositories & start services**:
    - **macOS / Linux:**
@@ -125,6 +125,7 @@ Decouples runnable services from `repos.csv` and supports built-in `repo_type` r
 | Column | Required | Description |
 | --- | --- | --- |
 | `name` | Yes | Unique service identifier (case-insensitive CLI target) |
+| `group` | No | Optional group identifier (multiple services can share a group; cannot collide with any service `name`) |
 | `emoji` | No | Optional icon shown in status and window titles (`-` or empty for none) |
 | `path` | Yes | Relative path inside `WORKSPACE_DIR` |
 | `repo_type` | No | Built-in runner: `spring-boot`, `flutter-web`, `go`, `vite`, or `custom` / empty |
@@ -163,9 +164,9 @@ Run without arguments for interactive REPL mode, or pass commands directly:
 
 ### Service Commands
 ```bash
-./workspace.sh start [service] [--bg]        # Start all or one service (new terminal tab or --bg)
-./workspace.sh stop [service]                # Gracefully stop all or one service
-./workspace.sh restart [service] [--bg]      # Restart all or one service
+./workspace.sh start [service|group] [--bg]  # Start all, a group, or one service (new terminal tab or --bg)
+./workspace.sh stop [service|group]          # Gracefully stop all, a group, or one service
+./workspace.sh restart [service|group] [--bg]# Restart all, a group, or one service
 ./workspace.sh force-stop                    # Kill tracked services + port/stop_pattern orphans
 ./workspace.sh status                        # Show running / starting / stopped status & ports
 ./workspace.sh logs <service> [lines]        # Tail background service log output

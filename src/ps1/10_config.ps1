@@ -104,12 +104,28 @@ function Get-RepoEntries {
     }
 
     $entries = @()
+    $seenPaths = @{}
+    $rowNum = 0
     if ($lines.Count -gt 1) {
         foreach ($row in ($lines | ConvertFrom-Csv)) {
+            $rowNum++
             $u = if ($row.url) { $row.url.Trim() } else { "" }
             $p = if ($row.path) { $row.path.Trim() } else { "" }
             $b = if ($row.PSObject.Properties['branch'] -and $row.branch) { $row.branch.Trim() } else { "" }
-            if (-not $u -and -not $p) { continue }
+            if (-not $u) {
+                Write-Host "ERROR: repos.csv row $rowNum is missing 'url'." -ForegroundColor Red
+                exit 1
+            }
+            if (-not $p) {
+                Write-Host "ERROR: repos.csv row $rowNum is missing 'path'." -ForegroundColor Red
+                exit 1
+            }
+            if (-not (Test-RelativePath -RelPath $p -RowNum $rowNum)) { exit 1 }
+            if ($seenPaths.ContainsKey($p)) {
+                Write-Host "ERROR: Duplicate repository path '$p' in repos.csv." -ForegroundColor Red
+                exit 1
+            }
+            $seenPaths[$p] = $true
             $entries += [pscustomobject]@{ Url = $u; Path = $p; Branch = $b }
         }
     }
@@ -153,7 +169,7 @@ function Load-ServicesCsv {
         exit 1
     }
 
-    $expectedHeader = "name,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints"
+    $expectedHeader = "name,group,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints"
     $actualHeader = (($lines[0] -split ',') | ForEach-Object { $_.Trim() }) -join ','
     if ($actualHeader -ne $expectedHeader) {
         Write-Host "ERROR: Invalid services.csv header." -ForegroundColor Red
@@ -170,6 +186,7 @@ function Load-ServicesCsv {
 
     $rows = $lines | ConvertFrom-Csv
     $seenSlugs = @{}
+    $seenGroupSlugs = @{}
     $rowNum = 0
 
     foreach ($row in $rows) {
@@ -184,7 +201,22 @@ function Load-ServicesCsv {
             Write-Host "ERROR: Duplicate service name '$name' in services.csv." -ForegroundColor Red
             exit 1
         }
+        if ($seenGroupSlugs.ContainsKey($slug)) {
+            Write-Host "ERROR: Service name '$name' collides with group name '$name' in services.csv." -ForegroundColor Red
+            exit 1
+        }
         $seenSlugs[$slug] = $true
+
+        $group = if ($row.group) { $row.group.Trim() } else { "" }
+        $groupSlug = ""
+        if ($group) {
+            $groupSlug = ConvertTo-Slug -Text $group
+            if ($seenSlugs.ContainsKey($groupSlug)) {
+                Write-Host "ERROR: Group name '$group' collides with service name '$group' in services.csv." -ForegroundColor Red
+                exit 1
+            }
+            $seenGroupSlugs[$groupSlug] = $true
+        }
 
         $relPath = if ($row.path) { $row.path.Trim() } else { "" }
         if (-not (Test-RelativePath -RelPath $relPath -RowNum $rowNum)) { exit 1 }
@@ -249,6 +281,8 @@ function Load-ServicesCsv {
         $loaded += [pscustomobject]@{
             Name         = $name
             Slug         = $slug
+            Group        = $group
+            GroupSlug    = $groupSlug
             Emoji        = $emoji
             RelPath      = $relPath
             RepoType     = $repoType
@@ -262,5 +296,10 @@ function Load-ServicesCsv {
     }
 
     $script:services = $loaded
+}
+
+function Test-AllCsvConfigs {
+    Get-RepoEntries | Out-Null
+    Load-ServicesCsv
 }
 

@@ -198,6 +198,8 @@ if [[ $# -gt 0 ]]; then
     esac
 fi
 
+validate_all_csvs
+
 # --- Direct CLI Mode ---
 if [[ $# -gt 0 ]]; then
     dispatch_workspace_command "$@"

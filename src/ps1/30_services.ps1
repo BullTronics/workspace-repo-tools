@@ -26,6 +26,20 @@ function Get-AvailableServicesText {
     return (($script:services | ForEach-Object { $_.Name }) -join ", ")
 }
 
+function Get-AvailableGroupsText {
+    Load-ServicesCsv
+    $groups = @()
+    $seen = @{}
+    foreach ($svc in $script:services) {
+        if ($svc.Group -and -not $seen.ContainsKey($svc.GroupSlug)) {
+            $seen[$svc.GroupSlug] = $true
+            $groups += $svc.Group
+        }
+    }
+    if ($groups.Count -eq 0) { return "(none)" }
+    return ($groups -join ", ")
+}
+
 function Get-ServicePort {
     param($svc)
     $defaultPort = $svc.Port
@@ -247,6 +261,20 @@ function Find-ServiceByName {
         if ($svc.Slug -eq $targetSlug) { return $svc }
     }
     return $null
+}
+
+function Find-ServicesByGroup {
+    param([string]$GroupName)
+    if (-not $GroupName) { return @() }
+    Load-ServicesCsv
+    $targetSlug = ConvertTo-Slug -Text $GroupName.Trim()
+    $matched = @()
+    foreach ($svc in $script:services) {
+        if ($svc.GroupSlug -and $svc.GroupSlug -eq $targetSlug) {
+            $matched += $svc
+        }
+    }
+    return $matched
 }
 
 function Get-PowerShellExe {

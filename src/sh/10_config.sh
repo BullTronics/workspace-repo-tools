@@ -143,9 +143,92 @@ prepare_repos_rows() {
     fi
 }
 
+validate_repos_csv() {
+    if [[ ! -f "$REPOS_CSV" ]]; then
+        error "repos.csv not found: $REPOS_CSV"
+        exit 1
+    fi
+
+    local header_found=0 expected_cols=0 row_idx=0
+    local seen_paths=()
+    local raw_line line trimmed
+    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+        line="${raw_line//$'\r'/}"
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        case "$trimmed" in
+            ""|\#*) continue ;;
+        esac
+
+        if [[ "$header_found" -eq 0 ]]; then
+            header_found=1
+            local norm_h="${trimmed//[[:space:]]/}"
+            if [[ "$norm_h" == "url,path" ]]; then
+                expected_cols=2
+            elif [[ "$norm_h" == "url,path,branch" ]]; then
+                expected_cols=3
+            else
+                error "Invalid repos.csv header. Expected 'url,path' or 'url,path,branch', found: $trimmed"
+                exit 1
+            fi
+            continue
+        fi
+
+        row_idx=$((row_idx + 1))
+        local r_url="" r_path="" r_branch="" r_extra=""
+        local IFS=','
+        if [[ "$expected_cols" -eq 2 ]]; then
+            read -r r_url r_path r_extra <<< "$line"
+            if [[ -n "$r_extra" || "$line" == *,*,* ]]; then
+                error "repos.csv row $row_idx expected 2 columns (url,path)."
+                exit 1
+            fi
+        else
+            read -r r_url r_path r_branch r_extra <<< "$line"
+            if [[ -n "$r_extra" ]]; then
+                error "repos.csv row $row_idx expected 3 columns (url,path,branch)."
+                exit 1
+            fi
+        fi
+
+        r_url="${r_url#"${r_url%%[![:space:]]*}"}"
+        r_url="${r_url%"${r_url##*[![:space:]]}"}"
+        r_path="${r_path#"${r_path%%[![:space:]]*}"}"
+        r_path="${r_path%"${r_path##*[![:space:]]}"}"
+
+        if [[ -z "$r_url" ]]; then
+            error "repos.csv row $row_idx is missing 'url'."
+            exit 1
+        fi
+        if [[ -z "$r_path" ]]; then
+            error "repos.csv row $row_idx is missing 'path'."
+            exit 1
+        fi
+        if ! validate_rel_path "$r_path" "$row_idx"; then
+            exit 1
+        fi
+
+        local existing_p
+        for existing_p in "${seen_paths[@]+"${seen_paths[@]}"}"; do
+            if [[ "$existing_p" == "$r_path" ]]; then
+                error "Duplicate repository path '$r_path' in repos.csv."
+                exit 1
+            fi
+        done
+        seen_paths+=("$r_path")
+    done < "$REPOS_CSV"
+
+    if [[ "$header_found" -eq 0 ]]; then
+        error "repos.csv is empty or missing header (url,path[,branch])."
+        exit 1
+    fi
+}
+
 # --- services.csv loader ---
 SVC_NAMES=()
 SVC_SLUGS=()
+SVC_GROUPS=()
+SVC_GROUP_SLUGS=()
 SVC_EMOJIS=()
 SVC_PATHS=()
 SVC_TYPES=()
@@ -176,6 +259,8 @@ load_services_csv() {
 
     SVC_NAMES=()
     SVC_SLUGS=()
+    SVC_GROUPS=()
+    SVC_GROUP_SLUGS=()
     SVC_EMOJIS=()
     SVC_PATHS=()
     SVC_TYPES=()
@@ -223,7 +308,7 @@ load_services_csv() {
             if (cols < 0) { printf "ERROR: Unclosed quote in services.csv line %d\n", NR > "/dev/stderr"; exit 2 }
             if (!header_seen) {
                 header_seen = 1
-                expected = "name,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints"
+                expected = "name,group,emoji,path,repo_type,port,cmd_unix,cmd_win,load_env_file,stop_pattern,hints"
                 got = ""
                 for (i = 1; i <= cols; i++) got = got (i > 1 ? "," : "") trim(f[i])
                 if (got != expected) {
@@ -232,14 +317,14 @@ load_services_csv() {
                 }
                 next
             }
-            if (cols != 10) {
-                printf "ERROR: services.csv line %d expected 10 columns, found %d\n", NR, cols > "/dev/stderr"
+            if (cols != 11) {
+                printf "ERROR: services.csv line %d expected 11 columns, found %d\n", NR, cols > "/dev/stderr"
                 exit 2
             }
-            printf "%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%sEND\n",
+            printf "%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%sEND\n",
                 trim(f[1]), US, trim(f[2]), US, trim(f[3]), US, trim(f[4]), US,
                 trim(f[5]), US, trim(f[6]), US, trim(f[7]), US, trim(f[8]), US,
-                trim(f[9]), US, trim(f[10]), US
+                trim(f[9]), US, trim(f[10]), US, trim(f[11]), US
         }
         END {
             if (!header_seen) { printf "ERROR: services.csv is empty or missing header.\n" > "/dev/stderr"; exit 2 }
@@ -249,7 +334,7 @@ load_services_csv() {
     [[ -z "$parsed" ]] && return 0
 
     local row_idx=0
-    while IFS="$us" read -r s_name s_emoji s_path s_type s_port s_cmd_unix s_cmd_win s_load_env s_stop_pat s_hints _end; do
+    while IFS="$us" read -r s_name s_group s_emoji s_path s_type s_port s_cmd_unix s_cmd_win s_load_env s_stop_pat s_hints _end; do
         row_idx=$((row_idx + 1))
         if [[ -z "$s_name" ]]; then
             error "services.csv row $row_idx is missing 'name'."
@@ -265,6 +350,27 @@ load_services_csv() {
                 exit 1
             fi
         done
+        for existing in "${SVC_GROUP_SLUGS[@]+"${SVC_GROUP_SLUGS[@]}"}"; do
+            if [[ "$existing" == "$s_slug" ]]; then
+                error "Service name '$s_name' collides with group name '$s_name' in services.csv."
+                exit 1
+            fi
+        done
+
+        local s_group_slug=""
+        if [[ -n "$s_group" ]]; then
+            s_group_slug=$(slugify_name "$s_group")
+            if [[ "$s_group_slug" == "$s_slug" ]]; then
+                error "Group name '$s_group' cannot be the same as service name '$s_name' in services.csv."
+                exit 1
+            fi
+            for existing in "${SVC_SLUGS[@]+"${SVC_SLUGS[@]}"}"; do
+                if [[ "$existing" == "$s_group_slug" ]]; then
+                    error "Group name '$s_group' collides with service name '$s_group' in services.csv."
+                    exit 1
+                fi
+            done
+        fi
 
         if ! validate_rel_path "$s_path" "$row_idx"; then
             exit 1
@@ -319,6 +425,8 @@ load_services_csv() {
 
         SVC_NAMES+=("$s_name")
         SVC_SLUGS+=("$s_slug")
+        SVC_GROUPS+=("$s_group")
+        SVC_GROUP_SLUGS+=("$s_group_slug")
         SVC_EMOJIS+=("$s_emoji")
         SVC_PATHS+=("$s_path")
         SVC_TYPES+=("$norm_type")
@@ -331,5 +439,10 @@ load_services_csv() {
     done <<EOF
 $parsed
 EOF
+}
+
+validate_all_csvs() {
+    validate_repos_csv
+    load_services_csv
 }
 

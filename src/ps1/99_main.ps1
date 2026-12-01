@@ -172,7 +172,17 @@ function Invoke-WorkspaceCommand {
             } else {
                 $svc = Find-ServiceByName -TargetName $parsed.Target
                 if ($svc) { $ok = Start-ServiceEntry -svc $svc -BackgroundMode $parsed.Bg }
-                else { Write-Host "  Service '$($parsed.Target)' not found. Available: $(Get-AvailableServicesText)" -ForegroundColor Red; $ok = $false }
+                else {
+                    $grpSvcs = Find-ServicesByGroup -GroupName $parsed.Target
+                    if ($grpSvcs.Count -gt 0) {
+                        foreach ($gsvc in $grpSvcs) {
+                            if (-not (Start-ServiceEntry -svc $gsvc -BackgroundMode $parsed.Bg)) { $ok = $false }
+                        }
+                    } else {
+                        Write-Host "  Service or group '$($parsed.Target)' not found. Services: $(Get-AvailableServicesText) | Groups: $(Get-AvailableGroupsText)" -ForegroundColor Red
+                        $ok = $false
+                    }
+                }
             }
             Write-ServiceStatus
             $script:CommandSucceeded = $ok
@@ -185,7 +195,15 @@ function Invoke-WorkspaceCommand {
             } else {
                 $svc = Find-ServiceByName -TargetName $a1
                 if ($svc) { Stop-ServiceEntry -svc $svc }
-                else { Write-Host "  Service '$a1' not found. Available: $(Get-AvailableServicesText)" -ForegroundColor Red; $ok = $false }
+                else {
+                    $grpSvcs = Find-ServicesByGroup -GroupName $a1
+                    if ($grpSvcs.Count -gt 0) {
+                        foreach ($gsvc in $grpSvcs) { Stop-ServiceEntry -svc $gsvc }
+                    } else {
+                        Write-Host "  Service or group '$a1' not found. Services: $(Get-AvailableServicesText) | Groups: $(Get-AvailableGroupsText)" -ForegroundColor Red
+                        $ok = $false
+                    }
+                }
             }
             Write-ServiceStatus
             $script:CommandSucceeded = $ok
@@ -202,7 +220,19 @@ function Invoke-WorkspaceCommand {
             } else {
                 $svc = Find-ServiceByName -TargetName $parsed.Target
                 if ($svc) { $ok = Restart-ServiceEntry -svc $svc -BackgroundMode $parsed.Bg }
-                else { Write-Host "  Service '$($parsed.Target)' not found. Available: $(Get-AvailableServicesText)" -ForegroundColor Red; $ok = $false }
+                else {
+                    $grpSvcs = Find-ServicesByGroup -GroupName $parsed.Target
+                    if ($grpSvcs.Count -gt 0) {
+                        foreach ($gsvc in $grpSvcs) { Stop-ServiceEntry -svc $gsvc }
+                        Start-Sleep -Seconds 1
+                        foreach ($gsvc in $grpSvcs) {
+                            if (-not (Start-ServiceEntry -svc $gsvc -BackgroundMode $parsed.Bg)) { $ok = $false }
+                        }
+                    } else {
+                        Write-Host "  Service or group '$($parsed.Target)' not found. Services: $(Get-AvailableServicesText) | Groups: $(Get-AvailableGroupsText)" -ForegroundColor Red
+                        $ok = $false
+                    }
+                }
             }
             Write-ServiceStatus
             $script:CommandSucceeded = $ok
@@ -251,6 +281,8 @@ if ($args.Count -gt 0) {
         exit 0
     }
 }
+
+Test-AllCsvConfigs
 
 # --- Direct CLI Mode ---
 if ($args.Count -gt 0) {
